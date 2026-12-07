@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Telemetry Skuter Listrik (LoRa + Supabase)</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      margin: 0;
+      padding: 20px;
+    }
+    h1 {
+      margin: 0 0 6px 0;
+      font-size: 24px;
+    }
+    .sub {
+      color: #94a3b8;
+      font-size: 13px;
+      margin-bottom: 20px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 14px;
+    }
+    .label {
+      font-size: 12px;
+      color: #94a3b8;
+      margin-bottom: 6px;
+    }
+    .val {
+      font-size: 22px;
+      font-weight: bold;
+      color: #38bdf8;
+    }
+    #map {
+      height: 360px;
+      border-radius: 10px;
+      border: 1px solid #334155;
+      margin-bottom: 20px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: #1e293b;
+      border-radius: 10px;
+      overflow: hidden;
+      font-size: 13px;
+    }
+    th, td {
+      padding: 10px 12px;
+      border-bottom: 1px solid #334155;
+      text-align: left;
+    }
+    th {
+      background: #0f172a;
+      color: #94a3b8;
+    }
+    .status-ok { color: #4ade80; }
+    .status-err { color: #f87171; }
+  </style>
+</head>
+<body>
+  <h1>Dashboard Telemetry Skuter Listrik</h1>
+  <div class="sub" id="connStatus">Menghubungkan ke Supabase...</div>
+
+  <div class="grid">
+    <div class="card"><div class="label">Suhu (DHT11)</div><div class="val" id="temp">- °C</div></div>
+    <div class="card"><div class="label">Kelembapan</div><div class="val" id="hum">- %</div></div>
+    <div class="card"><div class="label">Baterai</div><div class="val" id="bat">- %</div></div>
+    <div class="card"><div class="label">Relay / Buzzer</div><div class="val" id="act">- / -</div></div>
+    <div class="card"><div class="label">Koordinat GPS</div><div class="val" id="gps" style="font-size:15px;">-</div></div>
+  </div>
+
+  <div id="map"></div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Waktu</th>
+        <th>Lat</th>
+        <th>Lng</th>
+        <th>Suhu (°C)</th>
+        <th>Hum (%)</th>
+        <th>Baterai (%)</th>
+      </tr>
+    </thead>
+    <tbody id="logBody">
+      <tr><td colspan="6">Memuat data...</td></tr>
+    </tbody>
+  </table>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const SUPABASE_URL = "https://fnwcwpvzkiiwkcqdlczl.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_DFbdNC_mvu7LDP94W16erg_FarrpT3g";
+
+    const map = L.map("map").setView([-7.7956, 110.3695], 14);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap"
+    }).addTo(map);
+    const marker = L.marker([-7.7956, 110.3695]).addTo(map);
+
+    async function fetchTelemetry() {
+      const statusEl = document.getElementById("connStatus");
+      try {
+        const res = await fetch(
+          `${SUPABASE_URL}/rest/v1/scooter_logs?select=*&order=id.desc&limit=15`,
+          {
+            headers: {
+              "apikey": SUPABASE_KEY,
+              "Authorization": `Bearer ${SUPABASE_KEY}`
+            }
+          }
+        );
+
+        if (!res.ok) {
+          const errText = await res.text();
+          throw new Error(`HTTP ${res.status}: ${errText}`);
+        }
+
+        const rows = await res.json();
+        statusEl.innerHTML = `<span class="status-ok">Terhubung ke Supabase</span> • Update: ${new Date().toLocaleTimeString()}`;
+
+        if (!rows.length) {
+          document.getElementById("logBody").innerHTML = `<tr><td colspan="6">Belum ada data di tabel scooter_logs.</td></tr>`;
+          return;
+        }
+
+        const latest = rows[0];
+        document.getElementById("temp").textContent = `${latest.temperature ?? "-"} °C`;
+        document.getElementById("hum").textContent = `${latest.humidity ?? "-"} %`;
+        document.getElementById("bat").textContent = `${latest.battery ?? "-"} %`;
+        document.getElementById("act").textContent = `${latest.relay_status ?? 0} / ${latest.buzzer_status ?? 0}`;
+
+        const lat = Number(latest.latitude || 0);
+        const lng = Number(latest.longitude || 0);
+        document.getElementById("gps").textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+
+        if (lat !== 0 || lng !== 0) {
+          marker.setLatLng([lat, lng]);
+          map.setView([lat, lng], 15);
+        }
+
+        document.getElementById("logBody").innerHTML = rows.map(r => `
+          <tr>
+            <td>${r.created_at ? new Date(r.created_at).toLocaleString() : "-"}</td>
+            <td>${r.latitude ?? "-"}</td>
+            <td>${r.longitude ?? "-"}</td>
+            <td>${r.temperature ?? "-"}</td>
+            <td>${r.humidity ?? "-"}</td>
+            <td>${r.battery ?? "-"}</td>
+          </tr>
+        `).join("");
+
+      } catch (err) {
+        statusEl.innerHTML = `<span class="status-err">Gagal ambil data:</span> ${err.message}`;
+      }
+    }
+
+    fetchTelemetry();
+    setInterval(fetchTelemetry, 3000);
+  </script>
+</body>
+</html>
